@@ -359,6 +359,11 @@ function pairTransfers(list) {
   return out;
 }
 const byDateDesc = arr => arr.slice().sort((a, b) => b.d - a.d || b.row - a.row);
+// Abbino i trasferimenti su TUTTI i movimenti, prima di tagliare o filtrare la lista:
+// così le due metà restano sempre insieme (in Home, nella ricerca, nei filtri) e si modificano o eliminano insieme.
+const allItems = () => byDateDesc(pairTransfers(byDateDesc(S.mov.concat(pendingMov()))));
+// Una riga "Trasferimenti" rimasta senza l'altra metà (es. dopo un'eliminazione fatta nel foglio).
+const isOrphanTr = m => m.kind !== "tr" && isTr(m);
 
 /* ---------- pezzi di interfaccia ---------- */
 const ICON = {
@@ -403,7 +408,7 @@ function rowHtml(m, withDate) {
   // Quello che ricordi è la descrizione: guida la riga. Tipologia e conto vanno sotto.
   const desc = cleanDesc(m.desc);
   const title = desc || m.tip || "Movimento";
-  const sub = [desc ? m.tip : "", n > 1 ? "su " + n + " mesi" : "", m.conto, withDate ? shortDay(m.d) : ""].filter(Boolean).join(" · ");
+  const sub = [isOrphanTr(m) ? "Trasferimento incompleto" : desc ? m.tip : "", n > 1 ? "su " + n + " mesi" : "", m.conto, withDate ? shortDay(m.d) : ""].filter(Boolean).join(" · ");
   return `<button class="mv" data-view="${v}"><span class="badge ${inc ? "in" : ""}" aria-hidden="true">${tipIcon(m)}</span>
     <span class="t"><b><span class="tt">${esc(title)}</span>${pendTag(m)}</b><span>${catDot(m)}${esc(sub)}</span></span>
     <span class="a ${isTr(m) ? "" : inc ? "pos" : "out"}">${inc ? "+" : "−"}${M(m.imp)}</span></button>`;
@@ -643,7 +648,7 @@ function vHome() {
   const tot = S.totale;
   const st = stats(now);
   const spT = st.bis + st.des, pb = spT ? st.bis / spT * 100 : 0;
-  const recent = byDateDesc(pairTransfers(byDateDesc(S.mov.concat(pendingMov())).slice(0, 12))).slice(0, 4);
+  const recent = allItems().slice(0, 4);
   const time = S.loadedAt ? new Date(S.loadedAt).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" }) : "";
   // Occhio: nasconde le cifre del patrimonio quando mostri l'app a qualcuno. La scelta resta salvata sul telefono.
   const hide = isHidden();
@@ -682,12 +687,13 @@ function vHome() {
 }
 function vMov() {
   const q = S.movQuery.trim().toLowerCase();
-  let ms = S.mov.concat(pendingMov()).filter(m => sameMonth(m.d, S.movMonth));
-  if (S.movFilter === "spese") ms = ms.filter(m => m.tipo === "Spesa" && !isTr(m));
-  if (S.movFilter === "entrate") ms = ms.filter(m => m.tipo === "Entrata" && !isTr(m));
-  if (S.movFilter === "trasf") ms = ms.filter(isTr);
-  if (q) ms = ms.filter(m => [m.tip, m.desc, m.conto, m.cat].join(" ").toLowerCase().includes(q));
-  const items = byDateDesc(pairTransfers(byDateDesc(ms)));
+  let items = allItems().filter(m => sameMonth(m.d, S.movMonth));
+  const trish = m => m.kind === "tr" || isTr(m);
+  if (S.movFilter === "spese") items = items.filter(m => !trish(m) && m.tipo === "Spesa");
+  if (S.movFilter === "entrate") items = items.filter(m => !trish(m) && m.tipo === "Entrata");
+  if (S.movFilter === "trasf") items = items.filter(trish);
+  // Un trasferimento compare se una delle due metà corrisponde alla ricerca (es. cercando uno dei due conti).
+  if (q) items = items.filter(it => partsOf(it).some(m => [m.tip, m.desc, m.conto, m.cat, it.kind === "tr" ? "trasferimento" : ""].join(" ").toLowerCase().includes(q)));
   const chip = (id, l) => `<button class="chip" data-filter="${id}" aria-pressed="${S.movFilter === id}">${l}</button>`;
   return `
   ${banner()}
@@ -1321,6 +1327,7 @@ function openDetail(m) {
     <div class="row" style="align-items:center"><h2 class="h1" id="detT" style="font-size:${title.length > 60 ? 17 : 22}px;overflow-wrap:anywhere">${esc(title)}</h2></div>
     <span class="big ${isTr(m) || m.kind === "tr" ? "" : inc ? "pos" : "out"}" style="font-size:36px">${m.kind === "tr" ? "" : inc ? "+" : "−"}${eur(m.imp)}</span>
     <div class="det">${detailRows(m)}</div>
+    ${isOrphanTr(m) && !m.pending ? `<span class="sub" role="note">Manca l'altra metà di questo trasferimento (${m.tipo === "Spesa" ? "l'entrata sul conto di arrivo" : "l'uscita dal conto di partenza"}). Se è un doppione, eliminalo; altrimenti aggiungi il trasferimento completo e poi elimina questo.</span>` : ""}
     ${m.pending ? `<span class="sub">In attesa di invio al foglio: potrai modificarlo o eliminarlo dopo l'invio.</span>`
       : `<span class="err" id="detErr" role="alert"></span>
     <button class="btn" id="editMv">Modifica</button>`}
